@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cctype>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -387,7 +388,19 @@ private:
         if (next_holder == initiator) {
             deadlocks_.fetch_add(1);
             // Abort youngest transaction (lexicographically highest tx_id e.g. T2 > T1)
-            std::string victim = (receiver > initiator) ? receiver : initiator;
+            auto parse_tx_num = [](const std::string& id) -> uint64_t {
+                std::string digits;
+                for (unsigned char c : id) {
+                    if (std::isdigit(c)) digits.push_back(static_cast<char>(c));
+                }
+                if (digits.empty()) return 0;
+                try { return std::stoull(digits); } catch (...) { return 0; }
+            };
+            uint64_t r_num = parse_tx_num(receiver);
+            uint64_t i_num = parse_tx_num(initiator);
+            std::string victim = (r_num > i_num) ? receiver :
+                                 (i_num > r_num) ? initiator :
+                                 ((receiver > initiator) ? receiver : initiator);
             log("DEADLOCK DETECTED (CMH cycle: " + initiator + " -> " + sender +
                 " -> " + receiver + " -> " + next_holder + ") ABORTING victim=" + victim);
             lock_mgr_.release_all(victim);
@@ -429,3 +442,4 @@ private:
 };
 
 } // namespace dtxkv
+

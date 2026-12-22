@@ -38,7 +38,7 @@ Supported types: `PUT`, `GET`, `REPL`, `MARKER`, `SNAP_REQ`, `TX_LOCK_REQ`, `TX_
 ## Quick Start (WSL2 / Linux)
 
 ```bash
-git clone [https://github.com/Chirantan17/CausalKV-Distributed-Store.git](https://github.com/Chirantan17/CausalKV-Distributed-Store.git)
+git clone https://github.com/Chirantan17/CausalKV-Distributed-Store.git
 cd CausalKV-Distributed-Store
 
 # Option A: CMake
@@ -96,3 +96,4 @@ N1 STATUS -> RESP|1|||keys=0,conflicts=0,deadlocks=1,locks=key_Y:T1;|0,0,0,0|
 
 ## License
 MIT License — Copyright (c) 2026 Chirantan Ghosh.
+
