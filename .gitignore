@@ -1,0 +1,11 @@
+﻿kv_node
+kv_client
+build/
+*.o
+*.out
+logs/*.log
+logs/*.wal
+snapshots/*.log
+.vscode/
+.DS_Store
+Thumbs.db
