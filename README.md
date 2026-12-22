@@ -1,12 +1,14 @@
-﻿# distributed-tx-kv
+﻿# CausalKV-Distributed-Store
 
-A zero-dependency **Distributed Transactional Key-Value Store** in **C++20** (POSIX TCP sockets + `std::thread`/`pthreads`), built from scratch for systems engineering and distributed-systems portfolio demonstrations.
+A zero-dependency **C++20 distributed transactional key-value store** that handles concurrent writes without wall-clock sync, takes non-blocking crash-recoverable snapshots, and resolves cross-node deadlocks in ~1 ms. Built from scratch over POSIX TCP sockets and `std::thread`/`pthreads`.
 
-## Core Primitives
+## Core Concepts Explained Simply
 
-1. **Vector Clocks (Causal Ordering & Conflict Detection):** Every node maintains a logical `VectorClock` (`std::vector<uint64_t>` of size `N`) attached to `PUT`, `GET`, and `REPL` messages. Distinguishes strict *happens-before* ($A \rightarrow B$) from concurrent conflicts ($A \parallel B$) without relying on wall-clock/NTP sync, resolving conflicts deterministically via node-ID tie-break.
-2. **Chandy-Lamport Asynchronous Checkpointing + WAL:** Non-blocking global snapshots over FIFO TCP channels. Initiators record local KV state, WAL LSN, and vector clock, broadcast `MARKER` messages, and log in-flight channel messages until all markers arrive. Crash recovery loads the latest snapshot and replays subsequent Write-Ahead Log entries.
-3. **2-Phase Locking (2PL) + Chandy-Misra-Haas Deadlock Detection:** Distributed exclusive locks across nodes with edge-chasing `CMH_PROBE(initiator, sender, receiver)` messages along the Wait-For Graph. Cycles returning to the initiator are aborted by selecting the youngest transaction (highest ID) as victim and broadcasting lock releases.
+| Concept | What it does | Why it's here | Interview tradeoff |
+| :--- | :--- | :--- | :--- |
+| **Vector Clocks** | Tags every write with a logical counter per node (`std::vector<uint64_t>`). | Detects true concurrent conflicts ($A \parallel B$) without relying on NTP/wall-clock drift, resolving deterministically via node-ID tie-break. | $O(N)$ metadata per message (ideal for small clusters; larger ones use DVV/HLC). |
+| **Chandy-Lamport + WAL** | Propagates `MARKER` messages over FIFO TCP channels while logging in-flight traffic. | Captures a causally consistent global checkpoint without pausing client reads/writes; crash recovery replays only WAL entries after `base_lsn`. | Slightly more channel bookkeeping vs. stop-the-world tail-latency spikes. |
+| **2PL + CMH Deadlock Detection** | Acquires exclusive per-key locks and forwards `PROBE(init, sender, recv)` along wait-for edges. | Detects distributed cycles without a central coordinator; aborts the youngest transaction (numeric ID comparison so `T10 > T2`) and releases its locks. | Extra probe messages on contention vs. single-point-of-failure central WFG. |
 
 ## Architecture
 
@@ -33,12 +35,21 @@ TYPE|src_node|tx_id|key|value|vclock|extra
 ```
 Supported types: `PUT`, `GET`, `REPL`, `MARKER`, `SNAP_REQ`, `TX_LOCK_REQ`, `TX_UNLOCK`, `CMH_PROBE`, `PING`, `STATUS`, `CRASH`, `RESP`.
 
-## Build & Run (WSL2 / Linux)
+## Quick Start (WSL2 / Linux)
 
 ```bash
+git clone [https://github.com/Chirantan17/CausalKV-Distributed-Store.git](https://github.com/Chirantan17/CausalKV-Distributed-Store.git)
+cd CausalKV-Distributed-Store
+
+# Option A: CMake
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
+cp build/kv_node build/kv_client .
+
+# Option B: Direct g++
 g++ -std=c++20 -O2 -Wall -Wextra -pthread -Iinclude src/main.cpp -o kv_node
 g++ -std=c++20 -O2 -Wall -Wextra -pthread -Iinclude src/client.cpp -o kv_client
 
+# Run all 3 verification demos
 ./scripts/demo_vector_clocks.sh
 ./scripts/demo_snapshot.sh
 ./scripts/demo_deadlock.sh
@@ -47,6 +58,8 @@ g++ -std=c++20 -O2 -Wall -Wextra -pthread -Iinclude src/client.cpp -o kv_client
 ## Captured Verification Output
 
 ### 1. Vector Clocks & Concurrent Conflict Resolution
+> *Note:* In Step 3, `NOREPL` keeps the conflicting write local to N0 to simulate a temporary network partition before N2 replicates its write. As a result, **only N0 logs `conflicts=1`** when resolving `2,1,0,0` vs. `1,1,2,0`, while all 4 nodes converge on `winner_N2`.
+
 ```text
 [Step 3] Concurrent conflicting writes (NOREPL) on N0 and N2 for key 'conflict_k'
 RESP|0||conflict_k|INSERTED|2,1,0,0|
@@ -56,7 +69,6 @@ RESP|2||conflict_k|UPDATED_CAUSAL|1,1,2,0|
 [Step 6] Conflict log entries:
 [1797928812311][N0] CONFLICT key=conflict_k existing_vc=2,1,0,0 incoming_vc=1,1,2,0 -> CONFLICT_RESOLVED_NEW_WINS(origin=2)
 ```
-All 4 nodes converged on `winner_N2` (`origin=N2`, `vc=1,1,2,0`).
 
 ### 2. Chandy-Lamport Async Snapshot + Crash Recovery
 ```text
@@ -81,3 +93,6 @@ N0 STATUS -> RESP|0|||keys=0,conflicts=0,deadlocks=0,locks=key_X:T1;|0,0,0,0|
 N1 STATUS -> RESP|1|||keys=0,conflicts=0,deadlocks=1,locks=key_Y:T1;|0,0,0,0|
 [1797929341577][N1] DEADLOCK DETECTED (CMH cycle: T2 -> T2 -> T1 -> T2) ABORTING victim=T2
 ```
+
+## License
+MIT License — Copyright (c) 2026 Chirantan Ghosh.
