@@ -20,8 +20,9 @@ jobs:
 
       - name: Run Functional Smoke Demos
         run: |
+          mkdir -p logs snapshots
           chmod +x scripts/demo_*.sh
           ./scripts/demo_vector_clocks.sh
           ./scripts/demo_snapshot.sh
           ./scripts/demo_deadlock.sh
-          pkill -f "./kv_node" || true
+          pkill -f "./kv_node" 2>/dev/null || true
