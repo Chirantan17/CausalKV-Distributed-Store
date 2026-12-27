@@ -1,31 +1,27 @@
-﻿name: C++20 Build & Distributed Demos CI
-
+﻿name: CI
 on:
   push:
-    branches: [ main ]
+    branches: [ "main" ]
+    tags: [ "v*" ]
   pull_request:
-    branches: [ main ]
+    branches: [ "main" ]
 
 jobs:
-  build-and-test:
+  build-and-smoke:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Install build tools
-        run: sudo apt-get update && sudo apt-get install -y g++ cmake
-
-      - name: Configure and build with CMake
+      - name: Configure & Build (CMake Release)
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build -j
-          cp build/kv_node build/kv_client .
+          cmake --build build -j$(nproc)
+          cp build/kv_node build/kv_client build/bench_trace .
 
-      - name: Run distributed verification demos
+      - name: Run Functional Smoke Demos
         run: |
-          mkdir -p logs snapshots
-          chmod +x scripts/*.sh
-          timeout 20 ./scripts/demo_vector_clocks.sh
-          timeout 20 ./scripts/demo_snapshot.sh
-          timeout 20 ./scripts/demo_deadlock.sh
+          chmod +x scripts/demo_*.sh
+          ./scripts/demo_vector_clocks.sh
+          ./scripts/demo_snapshot.sh
+          ./scripts/demo_deadlock.sh
+          pkill -f "./kv_node" || true

@@ -1,0 +1,53 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CausalKV-Distributed-Store — Benchmarks & Architecture</title>
+  <style>
+    :root { --bg: #0f1115; --card: #171a21; --border: #2a2f3a; --text: #e5e7eb; --muted: #9ca3af; --accent: #f59e0b; --cyan: #22d3ee; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+    h1 { margin: 0 0 .4rem; font-size: 2rem; }
+    .sub { color: var(--muted); margin-bottom: 1.5rem; }
+    .badges span { display: inline-block; margin: 0 .4rem .4rem 0; padding: .2rem .6rem; font-size: .78rem; border: 1px solid var(--border); border-radius: 999px; background: var(--card); color: var(--cyan); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; margin: 1.5rem 0; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 1.1rem; }
+    .card h3 { margin: 0 0 .4rem; color: var(--accent); font-size: 1rem; }
+    img { width: 100%; border-radius: 8px; border: 1px solid var(--border); background: #0b0d11; }
+    pre { background: #0b0d11; border: 1px solid var(--border); border-radius: 8px; padding: .9rem; overflow-x: auto; font-size: .85rem; }
+    a { color: var(--cyan); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>CausalKV-Distributed-Store</h1>
+    <p class="sub">Zero-dependency C++20 distributed transactional KV store — Vector Clocks, Chandy-Lamport snapshots + WAL recovery, and 2PL + CMH deadlock detection.</p>
+    <div class="badges">
+      <span>C++20</span><span>POSIX TCP</span><span>pthreads</span><span>MIT License</span><span>Twitter Twemcache (OSDI '20)</span><span>v1.0.0</span>
+    </div>
+
+    <div class="grid">
+      <div class="card"><h3>Vector Clocks</h3><p>Exact causal ordering and deterministic conflict tie-breaking across 4 replicas without relying on wall-clock NTP sync.</p></div>
+      <div class="card"><h3>Chandy-Lamport + WAL</h3><p>Non-blocking FIFO marker snapshots capture consistent global state; crash recovery replays only WAL entries after <code>base_lsn</code>.</p></div>
+      <div class="card"><h3>2PL + CMH Deadlock Detection</h3><p>Distributed edge-chasing probes resolve cross-node wait-for cycles in ~1 ms using numeric transaction ID victim selection.</p></div>
+    </div>
+
+    <h2>Twitter Twemcache Production Trace Benchmarks</h2>
+    <div class="grid">
+      <div class="card"><h3>Throughput (ops/sec)</h3><img src="../results/throughput_vs_threads.png" alt="Throughput vs Threads" /></div>
+      <div class="card"><h3>Tail Latency (µs)</h3><img src="../results/latency_percentiles.png" alt="Latency Percentiles" /></div>
+    </div>
+
+    <h2>Quick Start</h2>
+    <pre>git clone https://github.com/Chirantan17/CausalKV-Distributed-Store.git
+cd CausalKV-Distributed-Store
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
+cp build/kv_node build/kv_client .
+./scripts/fetch_traces.sh 250000 cluster12
+./scripts/run_bench.sh data/twitter_250k.csv 50000</pre>
+    <p>Source &amp; Releases: <a href="https://github.com/Chirantan17/CausalKV-Distributed-Store">github.com/Chirantan17/CausalKV-Distributed-Store</a></p>
+  </div>
+</body>
+</html>

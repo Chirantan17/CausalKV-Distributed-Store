@@ -1,0 +1,10 @@
+﻿cff-version: 1.2.0
+title: "CausalKV-Distributed-Store"
+message: "If you use this software, please cite it as below."
+authors:
+  - family-names: "Ghosh"
+    given-names: "Chirantan"
+version: 1.0.0
+date-released: 2026-12-27
+license: MIT
+repository-code: "https://github.com/Chirantan17/CausalKV-Distributed-Store"

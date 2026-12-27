@@ -1,11 +1,22 @@
-﻿kv_node
+﻿# Compiled binaries
+kv_node
 kv_client
+bench_trace
 build/
 *.o
 *.out
+
+# Runtime logs, WAL, snapshots, and raw traces
 logs/*.log
 logs/*.wal
+logs/*.out
 snapshots/*.log
+data/*.csv
+data/*.zst
+data/*.gz
+!data/.gitkeep
+
+# IDE / OS
 .vscode/
 .DS_Store
 Thumbs.db

@@ -13,3 +13,10 @@ target_link_libraries(kv_node PRIVATE pthread)
 
 add_executable(kv_client src/client.cpp)
 target_link_libraries(kv_client PRIVATE pthread)
+
+find_package(Threads REQUIRED)
+add_executable(bench_trace src/bench_trace.cpp)
+target_include_directories(bench_trace PRIVATE include)
+target_link_libraries(bench_trace PRIVATE Threads::Threads)
+
+

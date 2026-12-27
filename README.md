@@ -1,99 +1,62 @@
 ﻿# CausalKV-Distributed-Store
 
-A zero-dependency **C++20 distributed transactional key-value store** that handles concurrent writes without wall-clock sync, takes non-blocking crash-recoverable snapshots, and resolves cross-node deadlocks in ~1 ms. Built from scratch over POSIX TCP sockets and `std::thread`/`pthreads`.
+[![CI](https://github.com/Chirantan17/CausalKV-Distributed-Store/actions/workflows/ci.yml/badge.svg)](https://github.com/Chirantan17/CausalKV-Distributed-Store/actions)
+[![Docker GHCR](https://github.com/Chirantan17/CausalKV-Distributed-Store/actions/workflows/docker.yml/badge.svg)](https://github.com/Chirantan17/CausalKV-Distributed-Store/pkgs/container/causalkv-distributed-store)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Release](https://img.shields.io/badge/release-v1.0.0-blue.svg)](RELEASE_NOTES_v1.0.0.md)
 
-## Core Concepts Explained Simply
+Zero-dependency **C++20 distributed transactional key-value store** over POSIX TCP sockets and `pthreads`, implementing:
 
-| Concept | What it does | Why it's here | Interview tradeoff |
-| :--- | :--- | :--- | :--- |
-| **Vector Clocks** | Tags every write with a logical counter per node (`std::vector<uint64_t>`). | Detects true concurrent conflicts ($A \parallel B$) without relying on NTP/wall-clock drift, resolving deterministically via node-ID tie-break. | $O(N)$ metadata per message (ideal for small clusters; larger ones use DVV/HLC). |
-| **Chandy-Lamport + WAL** | Propagates `MARKER` messages over FIFO TCP channels while logging in-flight traffic. | Captures a causally consistent global checkpoint without pausing client reads/writes; crash recovery replays only WAL entries after `base_lsn`. | Slightly more channel bookkeeping vs. stop-the-world tail-latency spikes. |
-| **2PL + CMH Deadlock Detection** | Acquires exclusive per-key locks and forwards `PROBE(init, sender, recv)` along wait-for edges. | Detects distributed cycles without a central coordinator; aborts the youngest transaction (numeric ID comparison so `T10 > T2`) and releases its locks. | Extra probe messages on contention vs. single-point-of-failure central WFG. |
+- **Vector Clocks:** Exact causal ordering and deterministic concurrent write conflict resolution across 4 replicas without NTP/wall-clock sync.
+- **Chandy-Lamport Snapshots + WAL Recovery:** Non-blocking FIFO `MARKER` checkpointing and incremental WAL replay from `base_lsn`.
+- **2PL + Chandy-Misra-Haas (CMH):** Distributed edge-chasing deadlock detection with numeric `T<num>` victim comparison and automatic lock release.
 
-## Architecture
-
-```text
-+-------------+       TCP Mesh (127.0.0.1:9001-9004)       +-------------+
-|   Node 0    | <----------------------------------------> |   Node 1    |
-|  port 9001  |      PUT / GET / REPL / MARKER / PROBE     |  port 9002  |
-+-------------+                                            +-------------+
-       ^  \                                                    /  ^
-       |   \----------------\                /----------------/   |
-       |                     \              /                     |
-       v                      v            v                      v
-+-------------+                                            +-------------+
-|   Node 2    | <----------------------------------------> |   Node 3    |
-|  port 9003  |                                            |  port 9004  |
-+-------------+                                            +-------------+
-```
-
-## Wire Protocol
-
-Newline-delimited pipe-framed messages:
-```text
-TYPE|src_node|tx_id|key|value|vclock|extra
-```
-Supported types: `PUT`, `GET`, `REPL`, `MARKER`, `SNAP_REQ`, `TX_LOCK_REQ`, `TX_UNLOCK`, `CMH_PROBE`, `PING`, `STATUS`, `CRASH`, `RESP`.
-
-## Quick Start (WSL2 / Linux)
+## Build
 
 ```bash
-git clone https://github.com/Chirantan17/CausalKV-Distributed-Store.git
-cd CausalKV-Distributed-Store
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+cp build/kv_node build/kv_client build/bench_trace .
+```
 
-# Option A: CMake
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
-cp build/kv_node build/kv_client .
+## Functional Demos
 
-# Option B: Direct g++
-g++ -std=c++20 -O2 -Wall -Wextra -pthread -Iinclude src/main.cpp -o kv_node
-g++ -std=c++20 -O2 -Wall -Wextra -pthread -Iinclude src/client.cpp -o kv_client
-
-# Run all 3 verification demos
+```bash
 ./scripts/demo_vector_clocks.sh
 ./scripts/demo_snapshot.sh
 ./scripts/demo_deadlock.sh
 ```
 
-## Captured Verification Output
+## Real Production Trace Benchmarking (Twitter Twemcache, OSDI '20)
 
-### 1. Vector Clocks & Concurrent Conflict Resolution
-> *Note:* In Step 3, `NOREPL` keeps the conflicting write local to N0 to simulate a temporary network partition before N2 replicates its write. As a result, **only N0 logs `conflicts=1`** when resolving `2,1,0,0` vs. `1,1,2,0`, while all 4 nodes converge on `winner_N2`.
+Replays real production key-value operations from [`twitter/cache-trace`](https://github.com/twitter/cache-trace) (**Cluster 12**, 250K-op slice, 16 MB, SHA-256 `db8ad8b3ef012e4c7f04406530f133537a27c02466d4af444e4c7cbcdcd14382`) across a 4-node cluster (`N0`–`N3`, 50,000 ops/run):
 
-```text
-[Step 3] Concurrent conflicting writes (NOREPL) on N0 and N2 for key 'conflict_k'
-RESP|0||conflict_k|INSERTED|2,1,0,0|
-RESP|2||conflict_k|INSERTED|1,1,1,0|
-[Step 4] Cross-replicating concurrent write from N2 -> N0 via normal PUT on N2
-RESP|2||conflict_k|UPDATED_CAUSAL|1,1,2,0|
-[Step 6] Conflict log entries:
-[1797928812311][N0] CONFLICT key=conflict_k existing_vc=2,1,0,0 incoming_vc=1,1,2,0 -> CONFLICT_RESOLVED_NEW_WINS(origin=2)
+```bash
+./scripts/fetch_traces.sh 250000
+./scripts/run_bench.sh data/twitter_250k.csv 50000
+python3 scripts/plot_benchmarks.py
 ```
 
-### 2. Chandy-Lamport Async Snapshot + Crash Recovery
-```text
-SNAP_ID|1
-NODE_ID|1
-WAL_LSN|2
-VCLOCK|1,1,0,0
-KV|acct_b|2000|1,1,0,0|1
-KV|acct_a|1000|1,0,0,0|0
-[1797929339742][N1] RECOVERY loaded snapshot_id=1 keys=2 base_lsn=2
-[1797929339744][N1] RECOVERY replayed_wal_entries=3 final_lsn=5
-GET acct_a -> RESP|1|||1000|1,0,0,0|origin=N0
-GET acct_b -> RESP|1|||2000|1,1,0,0|origin=N1
-GET acct_after_snap -> RESP|1|||9999|1,2,1,1|origin=N1
+| Mode | Threads | Completed Ops | Errors | Throughput (ops/sec) | p50 (µs) | p95 (µs) | p99 (µs) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `norepl` | 1 | 20,689 | 29,311 | 239.45 | 1,403.74 | 1,972.96 | 2,543.94 |
+| `norepl` | 4 | 50,000 | 0 | 2,198.49 | 1,890.42 | 3,050.67 | 3,990.67 |
+| `norepl` | 8 | 50,000 | 0 | 2,903.96 | 2,551.39 | 5,484.66 | 7,633.47 |
+| `norepl` | 16 | 50,000 | 0 | 3,038.18 | 4,315.85 | 12,693.60 | 17,841.00 |
+| `repl` (4-node) | 1 | 50,000 | 0 | 460.13 | 2,437.88 | 3,187.46 | 3,847.89 |
+| `repl` (4-node) | 4 | 50,000 | 0 | 864.22 | 4,931.95 | 7,947.14 | 10,369.00 |
+| `repl` (4-node) | 8 | 50,000 | 0 | 858.57 | 9,733.50 | 18,188.90 | 24,622.90 |
+| `repl` (4-node) | 16 | 50,000 | 0 | 868.99 | 16,609.60 | 44,737.40 | 59,174.40 |
+
+**Key observation:** Synchronous 4-node replication saturates cleanly around **~860–869 ops/sec** from 4–16 threads (0 errors) compared to **3,038.18 ops/sec** local (`norepl`, 16T) — a **~3.5x peak throughput ceiling** driven by cross-node replication fan-out, WAL appends, and per-op TCP reconnect overhead. Figures are saved in `results/throughput_vs_threads.png` and `results/latency_percentiles.png`.
+
+![Throughput vs Threads](results/throughput_vs_threads.png)
+![Latency Percentiles](results/latency_percentiles.png)
+
+## Docker & Citation
+
+```bash
+docker pull ghcr.io/chirantan17/causalkv-distributed-store:latest
 ```
 
-### 3. 2PL + Chandy-Misra-Haas Distributed Deadlock Detection
-```text
-N1 LOCK T1 key_Y -> RESP|1|||WAITING:T2||
-N0 LOCK T2 key_X -> RESP|0|||WAITING:T1||
-N0 STATUS -> RESP|0|||keys=0,conflicts=0,deadlocks=0,locks=key_X:T1;|0,0,0,0|
-N1 STATUS -> RESP|1|||keys=0,conflicts=0,deadlocks=1,locks=key_Y:T1;|0,0,0,0|
-[1797929341577][N1] DEADLOCK DETECTED (CMH cycle: T2 -> T2 -> T1 -> T2) ABORTING victim=T2
-```
-
-## License
-MIT License — Copyright (c) 2026 Chirantan Ghosh.
-
+Citation metadata is provided in [`CITATION.cff`](CITATION.cff).
